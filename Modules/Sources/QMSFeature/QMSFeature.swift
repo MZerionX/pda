@@ -75,6 +75,7 @@ public struct QMSFeature: Reducer, Sendable {
         var isLoadingMore = false
         var failedLoadChatAttempts = 0
         var isSending = false
+        var isUploading = false
         
         var draftText = ""
         var draftSnapshot = ""
@@ -87,7 +88,7 @@ public struct QMSFeature: Reducer, Sendable {
         }
 
         var canSendMessage: Bool {
-            !isSending && !upload.isAnyFileUploading &&
+            !isSending && !isUploading &&
             (!draftText.isEmpty || !uploadedAttachmentIDs.isEmpty)
         }
 
@@ -191,6 +192,14 @@ public struct QMSFeature: Reducer, Sendable {
 
         Reduce<State, Action> { state, action in
             switch action {
+            case .upload(.delegate(.someFileUploading)):
+                state.isUploading = true
+                return .none
+
+            case .upload(.delegate(.allFilesAreUploaded)):
+                state.isUploading = false
+                return .none
+
             case .alert, .delegate, .upload:
                 return .none
                 
@@ -214,7 +223,7 @@ public struct QMSFeature: Reducer, Sendable {
             case .view(.attachmentButtonTapped):
                 guard !state.isSelectingMessages,
                       !state.isSending,
-                      !state.upload.isAnyFileUploading
+                      !state.isUploading
                 else { return .none }
                 return .send(.upload(.view(.selectFilesButtonTapped)))
 
@@ -404,7 +413,7 @@ public struct QMSFeature: Reducer, Sendable {
                 let attachments = state.uploadedAttachmentIDs
                 guard !state.isSelectingMessages,
                       !state.isSending,
-                      !state.upload.isAnyFileUploading,
+                      !state.isUploading,
                       (!draftMessage.text.isEmpty || !attachments.isEmpty)
                 else { return .none }
                 
