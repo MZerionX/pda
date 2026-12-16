@@ -123,7 +123,7 @@ public struct APIClient: Sendable {
 
 extension APIClient: DependencyKey {
     
-    public static let api = API(configuration: APIConfiguration(requestTimeout: .seconds(60)))
+    public static let api = API()
     
     // MARK: - Live Value
     
