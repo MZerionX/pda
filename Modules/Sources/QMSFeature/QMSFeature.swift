@@ -73,6 +73,7 @@ public struct QMSFeature: Reducer, Sendable {
         
         var hasMoreOlderMessages = true
         var isLoadingMore = false
+        var failedLoadChatAttempts = 0
         var isSending = false
         
         var draftText = ""
@@ -540,14 +541,30 @@ public struct QMSFeature: Reducer, Sendable {
                     
                 case let .failure(error):
                     analyticsClient.capture(error)
+
+                    // A reconnect (login, network recovery) can complete an in-flight Dialog.view
+                    // with a foreign frame, so the very first attempt may fail to parse. Retry once
+                    // instead of showing the error screen.
+                    if loadKind == .latest, state.failedLoadChatAttempts < 1 {
+                        state.failedLoadChatAttempts += 1
+                        return .run { send in
+                            @Dependency(\.apiClient) var apiClient
+                            try? await Task.sleep(for: .milliseconds(400))
+                            try? await apiClient.connect(inBackground: false)
+                            await send(.internal(.loadChat))
+                        }
+                    }
+
                     state.alert = .somethingWentWrong
+                    return .none
                 }
-                
+
+                state.failedLoadChatAttempts = 0
                 analyticsClient.reportFullyDisplayed()
+                guard let chat = state.chat else { return .none }
                 return .merge([
-                    .run { [userId = state.chat!.partnerId] send in
-                        let ids = (try? result.get().id).map { [$0] } ?? []
-                        await notificationsClient.removeNotifications(ids: ids)
+                    .run { [userId = chat.partnerId, chatId = chat.id] send in
+                        await notificationsClient.removeNotifications(ids: [chatId])
                         await send(.delegate(.fullyRead(userId)))
                     },
                     .run { [ids = fullImageIDsToResolve] send in
