@@ -138,12 +138,26 @@ extension APIClient: DependencyKey {
             connect: { inBackground in
                 @Shared(.userSession) var userSession
                 @Shared(.appSettings) var appSettings
+                let loginKind: LoginKindTracker.Kind = userSession.map {
+                    .account(userId: $0.userId, token: $0.token, hidden: $0.isHidden)
+                } ?? .anonymous
+                let route: ConnectionRoute = appSettings.backupServer ? .backup : .primary
+
+                // PDAPI keeps the previous login type until the connection is re-established,
+                // so it has to be dropped when the kind changes (anonymous -> account).
+                // Doing that on every session update killed in-flight requests, QMS dialog
+                // loads in particular, and the answer then failed to parse.
+                if await LoginKindTracker.shared.requiresReconnect(to: loginKind) {
+                    await api.disconnect()
+                }
+
                 if let userSession {
                     let request = AuthRequest(memberId: userSession.userId, token: userSession.token, hidden: userSession.isHidden)
-                    try await api.connect(as: .account(data: request), inBackground: inBackground, route: appSettings.backupServer ? .backup : .primary)
+                    try await api.connect(as: .account(data: request), inBackground: inBackground, route: route)
                 } else {
-                    try await api.connect(as: .anonymous, route: appSettings.backupServer ? .backup : .primary)
+                    try await api.connect(as: .anonymous, route: route)
                 }
+                await LoginKindTracker.shared.record(loginKind)
             },
             
             disconnect: {
@@ -1053,5 +1067,31 @@ extension String {
             .replacingOccurrences(of: "[", with: "")
             .replacingOccurrences(of: "]", with: "")
             .components(separatedBy: ",")[number]
+    }
+}
+
+// MARK: - Login Kind Tracker
+
+/// Remembers which login type the connection was established with, so the app reconnects
+/// only when it actually changes instead of tearing down the socket on every session update.
+actor LoginKindTracker {
+
+    enum Kind: Equatable, Sendable {
+        case anonymous
+        case account(userId: Int, token: String, hidden: Bool)
+    }
+
+    static let shared = LoginKindTracker()
+
+    private var lastConnectedKind: Kind?
+
+    /// Returns `true` only when there is a live connection with a different login type.
+    func requiresReconnect(to kind: Kind) -> Bool {
+        guard let lastConnectedKind else { return false }
+        return lastConnectedKind != kind
+    }
+
+    func record(_ kind: Kind) {
+        lastConnectedKind = kind
     }
 }
