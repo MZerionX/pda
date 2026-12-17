@@ -13,6 +13,19 @@ import Models
 import PDAPI
 import ParsingClient
 
+/// Thrown when a QMS response does not match the expected shape.
+/// Carries everything needed to tell a foreign frame from a server-side answer.
+public struct QMSLoadFailure: Error, LocalizedError, Sendable {
+
+    public let request: String
+    public let payload: QMSResponseDiagnostics
+    public let reason: String
+
+    public var errorDescription: String? {
+        "request: \(request); reason: \(reason); payload: \(payload.description)"
+    }
+}
+
 @DependencyClient
 public struct QMSClient: Sendable {
     public var loadChatList: @Sendable () async throws -> QMSList
@@ -52,7 +65,17 @@ extension QMSClient: DependencyKey {
             
             loadChat: { id, lastMessageId, offset in
                 let response = try await api.send(QMSCommand.Dialog.view(id: id, messageId: lastMessageId, offset: offset))
-                return try await parser.parseQmsChat(response)
+                do {
+                    return try await parser.parseQmsChat(response)
+                } catch {
+                    let failure = QMSLoadFailure(
+                        request: "Dialog.view(id: \(id), messageId: \(lastMessageId), offset: \(offset))",
+                        payload: .make(from: response),
+                        reason: String(describing: error)
+                    )
+                    print("[QMS] dialog load failed: \(failure.errorDescription ?? "")")
+                    throw failure
+                }
             },
             
             createChat: { opponentId, title, message in
