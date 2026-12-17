@@ -20,7 +20,6 @@ public enum NotificationEvent: Equatable {
     case topic(Int)
     case forum(Int)
     case qms(Int)
-    case qmsActivity(Int, Int)
     
     public var isTopic: Bool {
         if case .topic = self { return true }
@@ -147,7 +146,7 @@ extension NotificationsClient: DependencyKey {
                         case 101:
                             // 0 - User is typing text
                             // 1 - User is uploading files
-                            eventSubject.send(.qmsActivity(notification.id, notification.status ?? 0))
+                            // Currently unused
                             return false
                             
                         case 102:
