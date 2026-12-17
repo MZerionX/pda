@@ -28,6 +28,11 @@ public struct APIClient: Sendable {
     // Common
     public var connect: @Sendable (_ inBackground: Bool) async throws -> Void
     public var disconnect: @Sendable () async -> Void
+    /// Re-establishes the connection with the current login kind if it is stale.
+    /// Called only right before a file upload starts — never from the QMS load path —
+    /// so PDAPI stops rejecting uploads with `uploadNotAuthorized` without tearing
+    /// down in-flight QMS requests.
+    public var ensureAuthorizedForUpload: @Sendable () async throws -> Void = { }
     public var setLogResponses: @Sendable (_ type: ResponsesLogType) async -> Void
     public var notify: @Sendable (_ token: String, _ settings: NotificationsSettings2, _ isDebug: Bool) async throws -> Bool
     
@@ -138,16 +143,33 @@ extension APIClient: DependencyKey {
             connect: { inBackground in
                 @Shared(.userSession) var userSession
                 @Shared(.appSettings) var appSettings
+                let kind = ConnectionKindMemo.Kind(userSession)
                 if let userSession {
                     let request = AuthRequest(memberId: userSession.userId, token: userSession.token, hidden: userSession.isHidden)
                     try await api.connect(as: .account(data: request), inBackground: inBackground, route: appSettings.backupServer ? .backup : .primary)
                 } else {
                     try await api.connect(as: .anonymous, route: appSettings.backupServer ? .backup : .primary)
                 }
+                await ConnectionKindMemo.shared.record(kind)
             },
             
             disconnect: {
                 await api.disconnect()
+            },
+            
+            ensureAuthorizedForUpload: {
+                @Shared(.userSession) var userSession
+                @Shared(.appSettings) var appSettings
+                let kind = ConnectionKindMemo.Kind(userSession)
+                guard await ConnectionKindMemo.shared.isStale(kind) else { return }
+                await api.disconnect()
+                if let userSession {
+                    let request = AuthRequest(memberId: userSession.userId, token: userSession.token, hidden: userSession.isHidden)
+                    try await api.connect(as: .account(data: request), inBackground: false, route: appSettings.backupServer ? .backup : .primary)
+                } else {
+                    try await api.connect(as: .anonymous, route: appSettings.backupServer ? .backup : .primary)
+                }
+                await ConnectionKindMemo.shared.record(kind)
             },
             
             setLogResponses: { type in
@@ -752,6 +774,7 @@ extension APIClient: DependencyKey {
         APIClient(
             connect: { _ in },
             disconnect: { },
+            ensureAuthorizedForUpload: { },
             setLogResponses: { _ in },
             notify: { _, _, _ in
                 return true
@@ -1053,5 +1076,37 @@ extension String {
             .replacingOccurrences(of: "[", with: "")
             .replacingOccurrences(of: "]", with: "")
             .components(separatedBy: ",")[number]
+    }
+}
+
+// MARK: - Connection Kind Memo
+
+/// Remembers the login kind the live connection was established with, so uploads can
+/// re-establish a stale connection at a safe moment (before the upload starts) instead
+/// of tearing the socket down in the middle of the QMS request flow.
+actor ConnectionKindMemo {
+
+    enum Kind: Equatable, Sendable {
+        case anonymous
+        case account(userId: Int, token: String, hidden: Bool)
+
+        init(_ userSession: UserSession?) {
+            self = userSession.map {
+                .account(userId: $0.userId, token: $0.token, hidden: $0.isHidden)
+            } ?? .anonymous
+        }
+    }
+
+    static let shared = ConnectionKindMemo()
+
+    private var lastConnectedKind: Kind?
+
+    /// `true` when the connection was established with a different (or unknown) kind.
+    func isStale(_ kind: Kind) -> Bool {
+        lastConnectedKind != kind
+    }
+
+    func record(_ kind: Kind) {
+        lastConnectedKind = kind
     }
 }

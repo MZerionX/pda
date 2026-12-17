@@ -374,6 +374,12 @@ public struct UploadBoxFeature: Reducer, Sendable {
                     
                     await send(.delegate(.someFileUploading))
                     
+                    // PDAPI keeps the login kind of the connection it was established with,
+                    // so a connection made before login (or with an older token) rejects
+                    // uploads with uploadNotAuthorized. Reconcile it right here — before the
+                    // upload starts — instead of disconnecting in the middle of the flow.
+                    try await apiClient.ensureAuthorizedForUpload()
+                    
                     for try await status in await apiClient.upload(request) {
                         await send(.internal(.updateFileUploadStatus(file.id, status)))
                     }
