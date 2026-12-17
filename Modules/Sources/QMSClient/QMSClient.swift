@@ -13,6 +13,37 @@ import Models
 import PDAPI
 import ParsingClient
 
+/// Sends a QMS command and retries when the answer does not match the expected shape.
+///
+/// The first frame that arrives after a request is not always the response to it: a
+/// bootstrap or sync frame can land in between, and then the payload is short and
+/// unrelated (for example `[68769,3]` instead of a dialog list). Repeating the request
+/// is cheap and skips such a frame.
+private func loadQMSResponse<T>(
+    request: String,
+    attempts: Int = 3,
+    send: () async throws -> String,
+    parse: (String) async throws -> T
+) async throws -> T {
+    var attempt = 1
+    while true {
+        let response = try await send()
+        do {
+            return try await parse(response)
+        } catch {
+            let failure = QMSLoadFailure(
+                request: attempts > 1 ? "\(request) (attempt \(attempt)/\(attempts))" : request,
+                payload: .make(from: response),
+                reason: String(describing: error)
+            )
+            print("[QMS] \(failure.errorDescription ?? "")")
+            if attempt >= attempts { throw failure }
+            attempt += 1
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+    }
+}
+
 /// Thrown when a QMS response does not match the expected shape.
 /// Carries everything needed to tell a foreign frame from a server-side answer.
 public struct QMSLoadFailure: Error, LocalizedError, Sendable {
@@ -54,38 +85,29 @@ extension QMSClient: DependencyKey {
         
         return QMSClient(
             loadChatList: {
-                let response = try await api.send(QMSCommand.list)
-                do {
-                    return try await parser.parseQmsList(response)
-                } catch {
-                    let failure = QMSLoadFailure(
-                        request: "list",
-                        payload: .make(from: response),
-                        reason: String(describing: error)
-                    )
-                    print("[QMS] list load failed: \(failure.errorDescription ?? "")")
-                    throw failure
-                }
+                try await loadQMSResponse(
+                    request: "list",
+                    send: { try await api.send(QMSCommand.list) },
+                    parse: { try await parser.parseQmsList($0) }
+                )
             },
             
             loadUser: { id in
-                let response = try await api.send(QMSCommand.info(id: id))
-                return try await parser.parseQmsUser(response)
+                try await loadQMSResponse(
+                    request: "info(id: \(id))",
+                    send: { try await api.send(QMSCommand.info(id: id)) },
+                    parse: { try await parser.parseQmsUser($0) }
+                )
             },
             
             loadChat: { id, lastMessageId, offset in
-                let response = try await api.send(QMSCommand.Dialog.view(id: id, messageId: lastMessageId, offset: offset))
-                do {
-                    return try await parser.parseQmsChat(response)
-                } catch {
-                    let failure = QMSLoadFailure(
-                        request: "Dialog.view(id: \(id), messageId: \(lastMessageId), offset: \(offset))",
-                        payload: .make(from: response),
-                        reason: String(describing: error)
-                    )
-                    print("[QMS] dialog load failed: \(failure.errorDescription ?? "")")
-                    throw failure
-                }
+                try await loadQMSResponse(
+                    request: "Dialog.view(id: \(id), messageId: \(lastMessageId), offset: \(offset))",
+                    send: {
+                        try await api.send(QMSCommand.Dialog.view(id: id, messageId: lastMessageId, offset: offset))
+                    },
+                    parse: { try await parser.parseQmsChat($0) }
+                )
             },
             
             createChat: { opponentId, title, message in
