@@ -401,10 +401,9 @@ public struct AppFeature: Reducer, Sendable {
             case .userDidLogin(userId: _):
                 return .run { _ in
                     do {
-                        // The app may have connected anonymously before login, which makes uploads fail
-                        // with uploadNotAuthorized. APIClient.connect drops the connection itself when the
-                        // login kind changes, so there is no unconditional disconnect here: it used to
-                        // abort in-flight QMS dialog loads and their responses failed to parse.
+                        // The app may have connected anonymously before login.
+                        // PDAPI keeps that login type until reconnect, which makes uploads fail with uploadNotAuthorized.
+                        await apiClient.disconnect()
                         try await apiClient.connect(inBackground: false)
                         let unread = try await apiClient.getUnread(type: .all)
                         await notificationsClient.showUnreadNotifications(unread)
