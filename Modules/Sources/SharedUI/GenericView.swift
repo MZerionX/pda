@@ -20,6 +20,7 @@ public struct GenericView: View {
     private let title: LocalizedStringResource
     private let description: LocalizedStringResource?
     private let actionTitle: LocalizedStringResource?
+    private let details: String?
     private let action: (() -> Void)?
     
     // MARK: - Init
@@ -29,12 +30,14 @@ public struct GenericView: View {
         title: LocalizedStringResource,
         description: LocalizedStringResource? = nil,
         actionTitle: LocalizedStringResource? = nil,
+        details: String? = nil,
         action: (() -> Void)? = nil
     ) {
         self.systemSymbol = systemSymbol
         self.title = title
         self.description = description
         self.actionTitle = actionTitle
+        self.details = details
         self.action = action
     }
     
@@ -76,18 +79,30 @@ public struct GenericView: View {
                 ._sensoryFeedback(.impactLight, trigger: impactLight)
                 .tint(tintColor.opacity(0.12))
             }
+
+            if let details {
+                Text(details)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(Color(.Labels.teritary))
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 24)
+                    .padding(.horizontal, 16)
+                    .textSelection(.enabled)
+            }
         }
         .frame(maxWidth: .infinity)
     }
     
     // MARK: - Statics
     
-    public static func GenericError(action: @escaping () -> Void) -> some View {
+    public static func GenericError(details: String? = nil, action: @escaping () -> Void) -> some View {
         GenericView(
             systemSymbol: .exclamationmarkTriangleFill,
             title: LocalizedStringResource("Whoops!", bundle: .module),
             description: LocalizedStringResource("Something went wrong...", bundle: .module),
-            actionTitle: LocalizedStringResource("Try again", bundle: .module)
+            actionTitle: LocalizedStringResource("Try again", bundle: .module),
+            details: details
         ) {
             action()
         }

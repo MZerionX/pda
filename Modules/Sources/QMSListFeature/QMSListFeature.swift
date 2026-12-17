@@ -33,6 +33,7 @@ public struct QMSListFeature: Reducer, Sendable {
     @ObservableState
     public struct State: Equatable {
         @Presents var alert: AlertState<Action.Alert>?
+        var failureDetails: String?
         @Presents var createChat: CreateChatFeature.State?
         var viewState: ViewState
         public var qms: QMSList?
@@ -281,6 +282,7 @@ public struct QMSListFeature: Reducer, Sendable {
                     
                 case let .failure(error):
                     print(error)
+                    state.failureDetails = error.localizedDescription
                     state.viewState = .error
                 }
                 analyticsClient.reportFullyDisplayed()
@@ -312,6 +314,7 @@ public struct QMSListFeature: Reducer, Sendable {
                     
                 case let .failure(error):
                     print(error)
+                    state.failureDetails = error.localizedDescription
                     state.viewState = .error
                 }
                 return .none

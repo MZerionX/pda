@@ -98,7 +98,7 @@ public struct QMSListScreen: View {
                         }
                         
                     case .error:
-                        GenericView.GenericError {
+                        GenericView.GenericError(details: store.failureDetails) {
                             send(.tryAgainButtonTapped)
                         }
                     }

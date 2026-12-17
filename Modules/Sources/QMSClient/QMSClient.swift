@@ -55,7 +55,17 @@ extension QMSClient: DependencyKey {
         return QMSClient(
             loadChatList: {
                 let response = try await api.send(QMSCommand.list)
-                return try await parser.parseQmsList(response)
+                do {
+                    return try await parser.parseQmsList(response)
+                } catch {
+                    let failure = QMSLoadFailure(
+                        request: "list",
+                        payload: .make(from: response),
+                        reason: String(describing: error)
+                    )
+                    print("[QMS] list load failed: \(failure.errorDescription ?? "")")
+                    throw failure
+                }
             },
             
             loadUser: { id in
