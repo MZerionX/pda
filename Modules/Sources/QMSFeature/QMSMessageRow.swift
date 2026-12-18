@@ -268,11 +268,19 @@ struct QMSMessageRow: View {
         static let thumbSize: CGFloat = 64
         static let spacing: CGFloat = 6
         static let columns = 4
+        /// A 4 × 2 grid; anything past it collapses into a "+N" cell.
+        static let maxVisibleImages = 8
     }
 
     private var previews: some View {
         VStack(alignment: .leading, spacing: 6) {
             if !allImageUrls.isEmpty {
+                let hasOverflow = allImageUrls.count > PreviewMetrics.maxVisibleImages
+                let visible = Array(
+                    allImageUrls.prefix(
+                        hasOverflow ? PreviewMetrics.maxVisibleImages - 1 : PreviewMetrics.maxVisibleImages
+                    )
+                )
                 LazyVGrid(
                     columns: Array(
                         repeating: GridItem(.fixed(PreviewMetrics.thumbSize), spacing: PreviewMetrics.spacing),
@@ -280,8 +288,14 @@ struct QMSMessageRow: View {
                     ),
                     spacing: PreviewMetrics.spacing
                 ) {
-                    ForEach(allImageUrls, id: \.self) { url in
+                    ForEach(visible, id: \.self) { url in
                         attachmentThumbnail(url)
+                    }
+                    if hasOverflow {
+                        moreCell(
+                            count: allImageUrls.count - visible.count,
+                            firstHiddenURL: allImageUrls[visible.count]
+                        )
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -291,6 +305,22 @@ struct QMSMessageRow: View {
                 fileCard(attachment)
             }
         }
+    }
+
+    /// Overflow cell of the preview grid: "+N" over a dimmed backdrop.
+    /// Tapping opens the gallery at the first hidden image.
+    private func moreCell(count: Int, firstHiddenURL: URL) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 8)
+                .fill(Color.black.opacity(0.45))
+            Text("+\(count)")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+        }
+        .frame(width: PreviewMetrics.thumbSize, height: PreviewMetrics.thumbSize)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .contentShape(Rectangle())
+        .onTapGesture { onImageTap(galleryModel(for: firstHiddenURL)) }
     }
 
     private func attachmentThumbnail(_ url: URL) -> some View {
