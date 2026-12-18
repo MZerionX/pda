@@ -133,8 +133,20 @@ struct QMSMessageRow: View {
         Self.preprocessed(message.text)
     }
 
+    private struct BuiltContent {
+        let nodes: [UITopicType]
+        let imageUrls: [URL]
+    }
+
+    private var builtContent: BuiltContent {
+        var urls: [URL] = []
+        let built = TopicNodeBuilder(text: processed.text, attachments: []).build()
+        let nodes = built.compactMap { extractRemoteImages(from: $0, urls: &urls) }
+        return BuiltContent(nodes: nodes, imageUrls: urls)
+    }
+
     private var forumNodes: [UITopicType] {
-        TopicNodeBuilder(text: processed.text, attachments: []).build()
+        builtContent.nodes
     }
 
     /// Every image that belongs to this message: attachment thumbnails first,
@@ -144,7 +156,64 @@ struct QMSMessageRow: View {
         for url in processed.imageUrls where !urls.contains(url) {
             urls.append(url)
         }
+        for url in builtContent.imageUrls where !urls.contains(url) {
+            urls.append(url)
+        }
         return urls
+    }
+
+    /// Removes remote-image attachments embedded in text nodes — BB `[img]`
+    /// tags become `AsyncTextAttachment`s sized for a full-width forum post,
+    /// which overflow a narrow chat bubble — and collects their URLs for the
+    /// thumbnail grid. Local attachments (smiles, snapback icons) stay.
+    private func extractRemoteImages(from node: UITopicType, urls: inout [URL]) -> UITopicType? {
+        switch node {
+        case .image(let url):
+            urls.append(url)
+            return nil
+
+        case .text(let attributed):
+            let mutable = NSMutableAttributedString(
+                attributedString: NSAttributedString(attributed)
+            )
+            var found: [(url: URL, range: NSRange)] = []
+            mutable.enumerateAttribute(
+                .attachment,
+                in: NSRange(location: 0, length: mutable.length)
+            ) { value, range, _ in
+                guard let attachment = value as? AsyncTextAttachment,
+                      let url = attachment.attachmentUrl else { return }
+                found.append((url, range))
+            }
+            guard !found.isEmpty else { return node }
+            for item in found.reversed() {
+                urls.append(item.url)
+                mutable.deleteCharacters(in: item.range)
+            }
+            return .text(AttributedString(mutable))
+
+        case .left(let children):
+            return .left(children.compactMap { extractRemoteImages(from: $0, urls: &urls) })
+        case .right(let children):
+            return .right(children.compactMap { extractRemoteImages(from: $0, urls: &urls) })
+        case .center(let children):
+            return .center(children.compactMap { extractRemoteImages(from: $0, urls: &urls) })
+        case .spoiler(let children, let attributed):
+            return .spoiler(children.compactMap { extractRemoteImages(from: $0, urls: &urls) }, attributed)
+        case .quote(let children, let type):
+            return .quote(children.compactMap { extractRemoteImages(from: $0, urls: &urls) }, type)
+        case .hide(let children, let count):
+            return .hide(children.compactMap { extractRemoteImages(from: $0, urls: &urls) }, count)
+        case .list(let children, let type):
+            return .list(children.compactMap { extractRemoteImages(from: $0, urls: &urls) }, type)
+        case .notice(let children, let type):
+            return .notice(children.compactMap { extractRemoteImages(from: $0, urls: &urls) }, type)
+        case .bullet(let children):
+            return .bullet(children.compactMap { extractRemoteImages(from: $0, urls: &urls) })
+
+        default:
+            return node
+        }
     }
 
     private func galleryModel(for url: URL) -> GalleryModel {
