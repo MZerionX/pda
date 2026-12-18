@@ -264,17 +264,27 @@ struct QMSMessageRow: View {
         attachments.filter { !($0.type == .image && $0.metadata != nil) }
     }
 
+    private enum PreviewMetrics {
+        static let thumbSize: CGFloat = 64
+        static let spacing: CGFloat = 6
+        static let columns = 4
+    }
+
     private var previews: some View {
         VStack(alignment: .leading, spacing: 6) {
             if !allImageUrls.isEmpty {
                 LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 96), spacing: 6)],
-                    spacing: 6
+                    columns: Array(
+                        repeating: GridItem(.fixed(PreviewMetrics.thumbSize), spacing: PreviewMetrics.spacing),
+                        count: PreviewMetrics.columns
+                    ),
+                    spacing: PreviewMetrics.spacing
                 ) {
                     ForEach(allImageUrls, id: \.self) { url in
                         attachmentThumbnail(url)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             ForEach(fileAttachments, id: \.id) { attachment in
@@ -294,20 +304,22 @@ struct QMSMessageRow: View {
             }
             .skeleton(with: state.isLoading, shape: .rectangle)
         }
-        .aspectRatio(1, contentMode: .fill)
+        // Explicit fixed size: layout cannot grow beyond the compact cell
+        // no matter what the image reports as its intrinsic size.
+        .frame(width: PreviewMetrics.thumbSize, height: PreviewMetrics.thumbSize)
         .clipped()
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
         .onTapGesture { onImageTap(galleryModel(for: url)) }
     }
 
     private func fileCard(_ attachment: Models.Attachment) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Image(systemSymbol: .docFill)
-                .font(.title2)
+                .font(.title3)
                 .foregroundStyle(Color(.Theme.primary))
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(attachment.name)
                     .font(.subheadline)
                     .lineLimit(1)
@@ -315,12 +327,13 @@ struct QMSMessageRow: View {
                     .foregroundStyle(Color(.Labels.primary))
 
                 Text(attachment.sizeString)
-                    .font(.caption)
+                    .font(.caption2)
                     .foregroundStyle(Color(.systemGray))
             }
         }
-        .padding(10)
-        .frame(maxWidth: 240, alignment: .leading)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: 200, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture { onFileTap(attachment) }
     }
@@ -336,6 +349,11 @@ struct QMSMessageRow: View {
                     onUrlTap: onUrlTap,
                     onImageTap: { url in onImageTap(galleryModel(for: url)) }
                 )
+                // Keep any drawing (inline images, attachments) inside the
+                // bubble width — scaledToFill content must not bleed over
+                // neighbouring messages.
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .clipped()
             }
         }
     }
@@ -434,9 +452,24 @@ struct QMSMessageRow: View {
             return ""
         }
 
+        // Some clients embed images as raw HTML instead of BB tags.
+        let withoutHtmlImages = replacing(
+            pattern: #"<img[^>]*src\s*=\s*["']([^"']+)["'][^>]*>"#,
+            in: withoutImages
+        ) { match, original in
+            let ns = original as NSString
+            let raw = ns.substring(with: match.range(at: 1))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "&amp;", with: "&")
+            if let url = URL(string: raw) ?? URL(string: raw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "") {
+                imageUrls.append(url)
+            }
+            return ""
+        }
+
         let withServerTags = replacing(
             pattern: #"\[attachment=([^,\]]+),(\d+)\]"#,
-            in: withoutImages
+            in: withoutHtmlImages
         ) { match, original in
             let ns = original as NSString
             return urlTag(
