@@ -9,6 +9,10 @@ import Foundation
 import BBBuilder
 import SharedUI
 import TopicBuilder
+import Models
+import NukeUI
+import SkeletonUI
+import SFSafeSymbols
 
 /// Chat row rendered through QMS's custom `messageBuilder`.
 ///
@@ -24,7 +28,10 @@ struct QMSMessageRow: View {
     let message: Message
     let positionInGroup: PositionInUserGroup
     let positionInMessagesSection: PositionInMessagesSection
+    let attachments: [Models.Attachment]
     let onUrlTap: (URL) -> Void
+    let onImageTap: (URL) -> Void
+    let onFileTap: (Models.Attachment) -> Void
 
     // Mirrors ExyteChat's MessageView layout constants.
     private enum Metrics {
@@ -130,6 +137,11 @@ struct QMSMessageRow: View {
         let nodes = forumNodes
 
         VStack(alignment: isMine ? .trailing : .leading, spacing: 4) {
+            if !attachments.isEmpty {
+                previews
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
             if isCompact(nodes) {
                 HStack(alignment: .lastTextBaseline, spacing: 12) {
                     content(nodes)
@@ -150,6 +162,78 @@ struct QMSMessageRow: View {
         }
     }
 
+    // MARK: - Attachment previews
+
+    private var imageAttachments: [Models.Attachment] {
+        attachments.filter { $0.type == .image && $0.metadata != nil }
+    }
+
+    private var fileAttachments: [Models.Attachment] {
+        attachments.filter { !($0.type == .image && $0.metadata != nil) }
+    }
+
+    private var previews: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !imageAttachments.isEmpty {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 96), spacing: 6)],
+                    spacing: 6
+                ) {
+                    ForEach(imageAttachments, id: \.id) { attachment in
+                        attachmentThumbnail(attachment)
+                    }
+                }
+            }
+
+            ForEach(fileAttachments, id: \.id) { attachment in
+                fileCard(attachment)
+            }
+        }
+    }
+
+    private func attachmentThumbnail(_ attachment: Models.Attachment) -> some View {
+        let url = attachment.metadata!.url
+        return LazyImage(url: url) { state in
+            Group {
+                if let image = state.image {
+                    image.resizable().scaledToFill()
+                } else {
+                    Color(.Background.quaternary)
+                }
+            }
+            .skeleton(with: state.isLoading, shape: .rectangle)
+        }
+        .aspectRatio(1, contentMode: .fill)
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .contentShape(Rectangle())
+        .onTapGesture { onImageTap(url) }
+    }
+
+    private func fileCard(_ attachment: Models.Attachment) -> some View {
+        HStack(spacing: 10) {
+            Image(systemSymbol: .docFill)
+                .font(.title2)
+                .foregroundStyle(Color(.Theme.primary))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(attachment.name)
+                    .font(.subheadline)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(Color(.Labels.primary))
+
+                Text(attachment.sizeString)
+                    .font(.caption)
+                    .foregroundStyle(Color(.systemGray))
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: 240, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { onFileTap(attachment) }
+    }
+
     private func content(_ nodes: [UITopicType]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(nodes, id: \.self) { node in
@@ -158,7 +242,8 @@ struct QMSMessageRow: View {
                     nestLevel: 1,
                     attachments: [],
                     userSession: nil,
-                    onUrlTap: onUrlTap
+                    onUrlTap: onUrlTap,
+                    onImageTap: onImageTap
                 )
             }
         }
@@ -167,7 +252,7 @@ struct QMSMessageRow: View {
     /// Short single-line plain messages keep the time inline, like the
     /// default ExyteChat layout.
     private func isCompact(_ nodes: [UITopicType]) -> Bool {
-        guard message.text.count <= 24, !message.text.contains("\n") else { return false }
+        guard attachments.isEmpty, message.text.count <= 24, !message.text.contains("\n") else { return false }
         return nodes.allSatisfy { node in
             if case .text = node { return true }
             return false

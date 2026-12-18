@@ -385,7 +385,7 @@ public struct QMSFeature: Reducer, Sendable {
                 user: user,
                 status: .none,
                 createdAt: remoteMessage.date,
-                text: remoteMessage.processedText
+                text: remoteMessage.text
             )
         }
         
