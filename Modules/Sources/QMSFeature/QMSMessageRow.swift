@@ -13,6 +13,7 @@ import Models
 import NukeUI
 import SkeletonUI
 import SFSafeSymbols
+import GalleryFeature
 
 /// Chat row rendered through QMS's custom `messageBuilder`.
 ///
@@ -30,7 +31,7 @@ struct QMSMessageRow: View {
     let positionInMessagesSection: PositionInMessagesSection
     let attachments: [Models.Attachment]
     let onUrlTap: (URL) -> Void
-    let onImageTap: (URL) -> Void
+    let onImageTap: (GalleryModel) -> Void
     let onFileTap: (Models.Attachment) -> Void
 
     // Mirrors ExyteChat's MessageView layout constants.
@@ -128,8 +129,30 @@ struct QMSMessageRow: View {
 
     // MARK: - Bubble
 
+    private var processed: (text: String, imageUrls: [URL]) {
+        Self.preprocessed(message.text)
+    }
+
     private var forumNodes: [UITopicType] {
-        TopicNodeBuilder(text: Self.preprocessed(message.text), attachments: []).build()
+        TopicNodeBuilder(text: processed.text, attachments: []).build()
+    }
+
+    /// Every image that belongs to this message: attachment thumbnails first,
+    /// then images extracted from `[img]` tags in the text.
+    private var allImageUrls: [URL] {
+        var urls = imageAttachments.compactMap { $0.metadata?.url }
+        for url in processed.imageUrls where !urls.contains(url) {
+            urls.append(url)
+        }
+        return urls
+    }
+
+    private func galleryModel(for url: URL) -> GalleryModel {
+        let urls = allImageUrls
+        return GalleryModel(
+            urls: urls,
+            selectedId: urls.firstIndex(of: url) ?? 0
+        )
     }
 
     @ViewBuilder
@@ -174,13 +197,13 @@ struct QMSMessageRow: View {
 
     private var previews: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !imageAttachments.isEmpty {
+            if !allImageUrls.isEmpty {
                 LazyVGrid(
                     columns: [GridItem(.adaptive(minimum: 96), spacing: 6)],
                     spacing: 6
                 ) {
-                    ForEach(imageAttachments, id: \.id) { attachment in
-                        attachmentThumbnail(attachment)
+                    ForEach(allImageUrls, id: \.self) { url in
+                        attachmentThumbnail(url)
                     }
                 }
             }
@@ -191,8 +214,7 @@ struct QMSMessageRow: View {
         }
     }
 
-    private func attachmentThumbnail(_ attachment: Models.Attachment) -> some View {
-        let url = attachment.metadata!.url
+    private func attachmentThumbnail(_ url: URL) -> some View {
         return LazyImage(url: url) { state in
             Group {
                 if let image = state.image {
@@ -207,7 +229,7 @@ struct QMSMessageRow: View {
         .clipped()
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .contentShape(Rectangle())
-        .onTapGesture { onImageTap(url) }
+        .onTapGesture { onImageTap(galleryModel(for: url)) }
     }
 
     private func fileCard(_ attachment: Models.Attachment) -> some View {
@@ -243,7 +265,7 @@ struct QMSMessageRow: View {
                     attachments: [],
                     userSession: nil,
                     onUrlTap: onUrlTap,
-                    onImageTap: onImageTap
+                    onImageTap: { url in onImageTap(galleryModel(for: url)) }
                 )
             }
         }
@@ -313,8 +335,11 @@ struct QMSMessageRow: View {
     ///    entities, so escaped tags would otherwise surface as raw text);
     /// 2. lowercase known BB tag names — the pipeline's second pass matches
     ///    tag names case-sensitively, so `[HIDE]` must become `[hide]`;
-    /// 3. rewrite attachment tags into `[url]` download links.
-    private static func preprocessed(_ text: String) -> String {
+    /// 3. extract `[img]` tags into URLs — they are rendered as thumbnail
+    ///    previews instead of unconstrained inline images that overflow
+    ///    the chat bubble;
+    /// 4. rewrite attachment tags into `[url]` download links.
+    private static func preprocessed(_ text: String) -> (text: String, imageUrls: [URL]) {
         let unescaped = text
             .replacingOccurrences(of: "&#91;", with: "[")
             .replacingOccurrences(of: "&#93;", with: "]")
@@ -323,9 +348,26 @@ struct QMSMessageRow: View {
             .replacingOccurrences(of: "\\[", with: "[")
             .replacingOccurrences(of: "\\]", with: "]")
         let normalized = lowercasingKnownTags(unescaped)
+
+        var imageUrls: [URL] = []
+        let withoutImages = replacing(
+            pattern: #"\[img(?:=[^\]]*)?\]([^[]+?)\[/img\]"#,
+            in: normalized
+        ) { match, original in
+            let ns = original as NSString
+            let raw = ns.substring(with: match.range(at: 1))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "&amp;", with: "&")
+            let encoded = raw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? raw
+            if let url = URL(string: raw) ?? URL(string: encoded) {
+                imageUrls.append(url)
+            }
+            return ""
+        }
+
         let withServerTags = replacing(
             pattern: #"\[attachment=([^,\]]+),(\d+)\]"#,
-            in: normalized
+            in: withoutImages
         ) { match, original in
             let ns = original as NSString
             return urlTag(
@@ -333,7 +375,7 @@ struct QMSMessageRow: View {
                 name: ns.substring(with: match.range(at: 1))
             )
         }
-        return replacing(
+        let withAttachmentLinks = replacing(
             pattern: #"\[attachment="?(\d+):([^"\]]+)"?\]"#,
             in: withServerTags
         ) { match, original in
@@ -343,6 +385,7 @@ struct QMSMessageRow: View {
                 name: ns.substring(with: match.range(at: 2))
             )
         }
+        return (withAttachmentLinks, imageUrls)
     }
 
     /// Lowercases tag names the BB parser knows (`[HIDE]` → `[hide]`),

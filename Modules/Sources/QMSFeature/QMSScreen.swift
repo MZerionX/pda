@@ -64,19 +64,8 @@ public struct QMSScreen: View {
                                 positionInMessagesSection: positionInMessagesSection,
                                 attachments: attachmentsById[message.id] ?? [],
                                 onUrlTap: { url in send(.urlTapped(url)) },
-                                onImageTap: { url in
-                                    let images = (attachmentsById[message.id] ?? [])
-                                        .filter { $0.type == .image && $0.metadata != nil }
-                                    let urls = images.compactMap { $0.metadata?.url }
-                                    if let index = urls.firstIndex(of: url) {
-                                        galleryModel = GalleryModel(
-                                            urls: urls,
-                                            ids: images.map(\.id),
-                                            selectedId: index
-                                        )
-                                    } else {
-                                        send(.urlTapped(url))
-                                    }
+                                onImageTap: { model in
+                                    galleryModel = model
                                 },
                                 onFileTap: { attachment in
                                     fullscreenFile = FullscreenFile(
