@@ -152,7 +152,21 @@ struct QMSMessageRow: View {
     /// Every image that belongs to this message: attachment thumbnails first,
     /// then images extracted from `[img]` tags in the text.
     private var allImageUrls: [URL] {
-        var urls = imageAttachments.compactMap { $0.metadata?.url }
+        var urls: [URL] = []
+        // The message value itself carries its image attachments — value data
+        // shared by the list row and the long-press menu, independent of when
+        // the row's dictionary closure was captured.
+        for attachment in message.attachments where attachment.type == .image {
+            if !urls.contains(attachment.full) {
+                urls.append(attachment.full)
+            }
+        }
+        for attachment in imageAttachments {
+            let url = attachment.metadata?.url ?? QMSScreen.dlURL(for: attachment)
+            if !urls.contains(url) {
+                urls.append(url)
+            }
+        }
         for url in processed.imageUrls where !urls.contains(url) {
             urls.append(url)
         }
@@ -257,11 +271,11 @@ struct QMSMessageRow: View {
     // MARK: - Attachment previews
 
     private var imageAttachments: [Models.Attachment] {
-        attachments.filter { $0.type == .image && $0.metadata != nil }
+        attachments.filter { $0.type == .image }
     }
 
     private var fileAttachments: [Models.Attachment] {
-        attachments.filter { !($0.type == .image && $0.metadata != nil) }
+        attachments.filter { $0.type != .image }
     }
 
     private enum PreviewMetrics {

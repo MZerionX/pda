@@ -152,7 +152,7 @@ public struct QMSScreen: View {
     
     /// Legacy download link for attachments that carry no direct URL
     /// (same format the forum uses for file attachments).
-    private static func dlURL(for attachment: Models.Attachment) -> URL {
+    static func dlURL(for attachment: Models.Attachment) -> URL {
         let base = "https://4pda.to/forum/dl/post/\(attachment.id)/\(attachment.name)"
         let encoded = base.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? base
         return URL(string: encoded) ?? URL(string: "https://4pda.to")!
