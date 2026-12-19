@@ -31,24 +31,43 @@ public struct QMSScreen: View {
     }
 
     // MARK: - Fullscreen attachment presentation
-
+    
     @State private var galleryModel: GalleryModel?
     @State private var fullscreenFile: FullscreenFile?
-
+    
     private struct FullscreenFile: Identifiable {
         let id = UUID()
         let url: URL
     }
     
+    /// Reference box for the attachments dictionary. ExyteChat's table
+    /// coordinator keeps the `messageBuilder` closure from the first view
+    /// evaluation forever, so a captured dictionary value would go stale for
+    /// messages sent later — the closure reads this box instead, which body
+    /// refreshes on every store change.
+    private final class AttachmentsIndex {
+        var byId: [String: [Models.Attachment]] = [:]
+        
+        @discardableResult
+        func update(_ newValue: [String: [Models.Attachment]]) -> [String: [Models.Attachment]] {
+            byId = newValue
+            return newValue
+        }
+    }
+    
+    @State private var attachmentsIndex = AttachmentsIndex()
+    
     // MARK: - Body
     
     public var body: some View {
         WithPerceptionTracking {
-            let attachmentsById = (store.chat?.messages ?? []).reduce(
-                into: [String: [Models.Attachment]]()
-            ) { result, message in
-                result[String(message.id)] = message.attachments
-            }
+            let _ = attachmentsIndex.update(
+                (store.chat?.messages ?? []).reduce(
+                    into: [String: [Models.Attachment]]()
+                ) { result, message in
+                    result[String(message.id)] = message.attachments
+                }
+            )
 
             ZStack {
                 backgroundColors.primary
@@ -62,7 +81,7 @@ public struct QMSScreen: View {
                                 message: message,
                                 positionInGroup: positionInGroup,
                                 positionInMessagesSection: positionInMessagesSection,
-                                attachments: attachmentsById[message.id] ?? [],
+                                attachments: attachmentsIndex.byId[message.id] ?? [],
                                 onUrlTap: { url in send(.urlTapped(url)) },
                                 onImageTap: { model in
                                     galleryModel = model

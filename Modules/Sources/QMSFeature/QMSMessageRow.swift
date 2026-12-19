@@ -243,7 +243,12 @@ struct QMSMessageRow: View {
         let nodes = forumNodes
 
         VStack(alignment: isMine ? .trailing : .leading, spacing: 4) {
-            if !attachments.isEmpty {
+            // Gate on the actual preview content, not just the dictionary
+            // parameter: ExyteChat's table coordinator freezes the builder
+            // closure from its first evaluation, so `attachments` can be stale
+            // for messages sent later while `message.attachments` and the
+            // text-derived URLs are always fresh.
+            if !attachments.isEmpty || !allImageUrls.isEmpty {
                 previews
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
